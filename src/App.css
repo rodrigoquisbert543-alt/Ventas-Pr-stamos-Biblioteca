@@ -488,6 +488,9 @@ html{font-size:16px}body{font-size:16px;line-height:1.45}
 .order-product-suggestions button:hover{background:var(--teal-soft)}
 .order-product-suggestions strong{font-size:14px}
 .order-product-suggestions small,.order-product-empty,.order-product-selected{color:var(--muted);font-size:14px}
+.course-student-picker{display:flex;flex-direction:column;gap:6px;margin:0 0 16px;color:var(--muted);font-size:14px;font-weight:600}
+.course-student-picker select{width:100%;border:1px solid var(--line);border-radius:7px;background:var(--paper);padding:9px;color:var(--ink);font-size:14px}
+.course-student-picker small{font-weight:400}
 .order-product-empty{padding:9px 10px}
 .order-product-selected{display:block;margin-top:-5px}
 .app-shell[data-theme="dark"] .order-product-suggestions{background:#171a1f}

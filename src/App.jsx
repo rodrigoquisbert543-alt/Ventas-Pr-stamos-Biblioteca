@@ -179,7 +179,7 @@ function studentHasPurchasedBook(studentId, productId, sales, records) {
 
 function bookAssignedToCourse(product, course) {
   return (product.bookCourses || []).some(
-    (assignedCourse) => normalizedValue(assignedCourse) === normalizedValue(course),
+    (assignedCourse) => normalizedCourse(assignedCourse) === normalizedCourse(course),
   );
 }
 
@@ -239,6 +239,12 @@ function normalizedValue(value) {
     .trim()
     .toLowerCase()
     .replace(/\s+/g, " ");
+}
+function normalizedCourse(value) {
+  return normalizedValue(value)
+    .replace(/[.,]/g, "")
+    .replace(/\bde\s+secundaria\b/g, "secundaria")
+    .replace(/\bsec\b/g, "secundaria");
 }
 function sameCustomer(first, second) {
   if (first.id && second.id && first.id === second.id) return true;
@@ -740,6 +746,7 @@ function App() {
   const [historyEndDate, setHistoryEndDate] = useState("");
   const [summaryStartDate, setSummaryStartDate] = useState("");
   const [summaryEndDate, setSummaryEndDate] = useState("");
+  const [summaryProductSearch, setSummaryProductSearch] = useState("");
   const [modal, setModal] = useState(null);
   const [toast, setToast] = useState("");
   const [selectedSale, setSelectedSale] = useState(null);
@@ -1907,7 +1914,7 @@ function App() {
       return showToast("Completa nombre, curso y familia responsable");
     if (students.some((item) =>
       item.name.toLocaleLowerCase() === name.toLocaleLowerCase() &&
-      item.course.toLocaleLowerCase() === course.toLocaleLowerCase() &&
+      normalizedCourse(item.course) === normalizedCourse(course) &&
       item.guardianId === guardianId))
       return showToast("Este estudiante ya está registrado en ese curso");
     setStudents((current) => [{
@@ -1924,14 +1931,14 @@ function App() {
     showToast("Estudiante registrado");
   };
   const assignBookToCourse = (productId, course) => {
-    const normalizedCourse = course.trim();
-    if (!normalizedCourse) return showToast("Escribe el nombre del curso");
+    const courseName = course.trim();
+    if (!courseName) return showToast("Escribe el nombre del curso");
     setProducts((current) => current.map((product) => {
       if (product.id !== productId) return product;
       const courses = product.bookCourses || [];
-      if (courses.some((item) => normalizedValue(item) === normalizedValue(normalizedCourse)))
+      if (courses.some((item) => normalizedCourse(item) === normalizedCourse(courseName)))
         return product;
-      return { ...product, bookCourses: [...courses, normalizedCourse] };
+      return { ...product, bookCourses: [...courses, courseName] };
     }));
     showToast("Libro asignado al curso");
   };
@@ -1939,7 +1946,7 @@ function App() {
     setProducts((current) => current.map((product) =>
       product.id === productId
         ? { ...product, bookCourses: (product.bookCourses || []).filter(
-            (assignedCourse) => normalizedValue(assignedCourse) !== normalizedValue(course),
+            (assignedCourse) => normalizedCourse(assignedCourse) !== normalizedCourse(course),
           ) }
         : product,
     ));
@@ -2208,6 +2215,35 @@ function App() {
     });
     return result;
   }, {});
+  const summaryProductSales = new Map();
+  summarySales.forEach((sale) => {
+    (sale.items || []).forEach((item) => {
+      const product = products.find((candidate) => candidate.id === item.id);
+      const id = item.id || item.name || "Producto";
+      const row = summaryProductSales.get(id) || {
+        id,
+        name: item.name || product?.name || "Producto eliminado",
+        section: reportGroup(
+          product?.category || item.category,
+          product?.section || item.section,
+        ),
+        quantity: 0,
+        total: 0,
+      };
+      const quantity = Number(item.quantity || 0);
+      row.quantity += quantity;
+      row.total += Number(item.price || 0) * quantity;
+      summaryProductSales.set(id, row);
+    });
+  });
+  const summaryProductRows = [...summaryProductSales.values()]
+    .filter((item) => item.quantity > 0)
+    .filter((item) =>
+      `${item.name} ${item.id} ${item.section}`
+        .toLowerCase()
+        .includes(summaryProductSearch.trim().toLowerCase()),
+    )
+    .sort((a, b) => b.quantity - a.quantity || a.name.localeCompare(b.name, "es"));
   const exportCashReport = async (startDate, endDate) => {
     if (!startDate || !endDate)
       return showToast("Selecciona las fechas de inicio y fin");
@@ -2502,6 +2538,92 @@ function App() {
                     </div>
                   );
                 })}
+              </section>
+              <section className="panel" style={{ marginBottom: 20 }}>
+                <PanelHeader
+                  title="Ventas por producto"
+                  detail="Unidades vendidas en el rango seleccionado; recibos anulados excluidos"
+                  action={
+                    <button
+                      type="button"
+                      className="secondary-button small"
+                      disabled={!summaryProductRows.length}
+                      onClick={() =>
+                        downloadCsv(
+                          "ventas-por-producto.csv",
+                          [
+                            "producto",
+                            "codigo",
+                            "seccion",
+                            "unidades_vendidas",
+                            "total_vendido_bs",
+                            "desde",
+                            "hasta",
+                          ],
+                          summaryProductRows.map((item) => [
+                            item.name,
+                            item.id,
+                            item.section,
+                            item.quantity,
+                            item.total.toFixed(2),
+                            summaryStartDate || "",
+                            summaryEndDate || "",
+                          ]),
+                        )
+                      }
+                    >
+                      <Download size={15} />
+                      Exportar CSV
+                    </button>
+                  }
+                />
+                <div className="table-tools">
+                  <div className="search-box">
+                    <Search size={17} />
+                    <input
+                      value={summaryProductSearch}
+                      onChange={(event) =>
+                        setSummaryProductSearch(event.target.value)
+                      }
+                      placeholder="Buscar producto o código..."
+                    />
+                  </div>
+                </div>
+                {summaryProductRows.length ? (
+                  <div className="course-progress-table">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Producto</th>
+                          <th>Código</th>
+                          <th>Sección</th>
+                          <th>Unidades vendidas</th>
+                          <th>Total vendido</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {summaryProductRows.map((item) => (
+                          <tr key={item.id}>
+                            <td><strong>{item.name}</strong></td>
+                            <td>{item.id}</td>
+                            <td>{item.section}</td>
+                            <td><strong>{item.quantity}</strong></td>
+                            <td>{money(item.total)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="empty-state">
+                    <BarChart3 size={26} />
+                    <p>
+                      {summaryProductSearch
+                        ? "No hay productos vendidos que coincidan con la búsqueda y el rango."
+                        : "No hay ventas vigentes en el rango seleccionado."}
+                    </p>
+                  </div>
+                )}
               </section>
               <section className="stats-grid">
                 {stats.map(({ label, value, note, icon: Icon, tone }) => (
@@ -3607,7 +3729,7 @@ function CourseBooksView({
         ...products.flatMap((product) => product.bookCourses || []),
       ]
         .filter(Boolean)
-        .map((item) => [normalizedValue(item), item]),
+        .map((item) => [normalizedCourse(item), item]),
     ).values(),
   ].sort((a, b) => a.localeCompare(b, "es"));
   const [selectedCourse, setSelectedCourse] = useState("");
@@ -3615,7 +3737,7 @@ function CourseBooksView({
   const [selectedProductId, setSelectedProductId] = useState("");
   const course = selectedCourse || courses[0] || "";
   const courseStudents = students
-    .filter((student) => normalizedValue(student.course) === normalizedValue(course))
+    .filter((student) => normalizedCourse(student.course) === normalizedCourse(course))
     .sort((a, b) => a.name.localeCompare(b.name, "es"));
   const courseBooks = products
     .filter((product) => bookAssignedToCourse(product, course))
@@ -3865,6 +3987,23 @@ function SaleView({
             </button>
           ))}
         </div>
+        <label className="course-student-picker">
+          Estudiante que recibe los libros
+          <select
+            value={selectedStudentId}
+            onChange={(event) => onStudentChange(event.target.value)}
+          >
+            <option value="">Selecciona un estudiante para habilitar sus libros</option>
+            {students.map((student) => (
+              <option value={student.id} key={student.id}>
+                {student.name} · {student.course} · {student.guardianName || "Sin familia"}
+              </option>
+            ))}
+          </select>
+          <small>
+            Los libros asignados a cursos se habilitan para el estudiante de ese curso.
+          </small>
+        </label>
         <div className="product-grid">
           {products.map((product) => (
             (() => {
@@ -3887,7 +4026,16 @@ function SaleView({
                 <strong>{product.name}</strong>
                 <small>
                   {product.id} · {product.stock} disponibles
-                  {isCourseBook && ` · ${alreadyPurchased ? "Ya comprado" : wrongCourse ? "Otro curso" : product.bookCourses.join(", ")}`}
+                  {isCourseBook &&
+                    ` · ${
+                      alreadyPurchased
+                        ? "Ya comprado"
+                        : wrongCourse
+                          ? `Asignado a ${product.bookCourses.join(", ")}`
+                          : !selectedStudent
+                            ? "Selecciona estudiante"
+                            : product.bookCourses.join(", ")
+                    }`}
                 </small>
               </span>
               <b>{money(product.price)}</b>
@@ -3999,23 +4147,6 @@ function SaleView({
                 <Plus size={15} />
               </button>
             </span>
-          </label>
-          <label>
-            Estudiante que recibe los libros
-            <select
-              value={selectedStudentId}
-              onChange={(event) => onStudentChange(event.target.value)}
-            >
-              <option value="">Sin estudiante seleccionado</option>
-              {students.map((student) => (
-                <option value={student.id} key={student.id}>
-                  {student.name} · {student.course} · {student.guardianName || "Sin familia"}
-                </option>
-              ))}
-            </select>
-            <small className="form-note">
-              Obligatorio para libros asignados por curso; evita duplicados y atribuye la compra.
-            </small>
           </label>
           {customerQuery && customerSuggestions.length > 0 && (
             <div className="customer-suggestions" role="listbox">
