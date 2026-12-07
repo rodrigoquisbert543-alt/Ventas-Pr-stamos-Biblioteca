@@ -2203,6 +2203,7 @@ function App() {
         total: current.total + itemValue,
         cash: current.cash + cash,
         qr: current.qr + qr,
+        quantity: (current.quantity || 0) + Number(item.quantity || 0),
       };
     });
     return result;
@@ -2490,13 +2491,13 @@ function App() {
               </div>
               <section className="report-grid" style={{ marginBottom: 20 }}>
                 {reportSections.map((group) => {
-                  const summary = summaryGroups[group] || { total: 0, cash: 0, qr: 0 };
+                  const summary = summaryGroups[group] || { total: 0, cash: 0, qr: 0, quantity: 0 };
                   return (
                     <div className="report-card" key={group}>
                       <span>{group}</span>
                       <strong>{money(summary.total)}</strong>
                       <small>
-                        Efectivo {money(summary.cash)} · QR {money(summary.qr)}
+                        {summary.quantity} unidades · Efectivo {money(summary.cash)} · QR {money(summary.qr)}
                       </small>
                     </div>
                   );
@@ -2575,6 +2576,20 @@ function App() {
                   </button>
                 </div>
               </section>
+              <HistoryView
+                sales={sales}
+                cash={cash}
+                products={products}
+                filter={historyFilter}
+                setFilter={setHistoryFilter}
+                startDate={summaryStartDate}
+                endDate={summaryEndDate}
+                setStartDate={setSummaryStartDate}
+                setEndDate={setSummaryEndDate}
+                onSelect={setSelectedSale}
+                onVoid={voidEntry}
+                embedded
+              />
             </>
           )}
           {activeNav === "Nueva venta" && (
@@ -4704,6 +4719,7 @@ function HistoryView({
   endDate,
   setStartDate,
   setEndDate,
+  embedded = false,
 }) {
   const [query, setQuery] = useState("");
   const matchesDate = (value) => {
@@ -4718,6 +4734,8 @@ function HistoryView({
   };
   const matchesFilter = (entry, activeFilter) => {
     if (activeFilter === "Todos") return true;
+    if (activeFilter === "Anulado") return entry.status === "Anulada";
+    if (activeFilter === "Vigente") return entry.status !== "Anulada";
     const incoming = ["Ingreso", "Otro ingreso"];
     const outgoing = ["Egreso", "Otro egreso"];
     const groups = {
@@ -4729,21 +4747,46 @@ function HistoryView({
     };
     return (groups[activeFilter] || [activeFilter]).includes(entry.kind);
   };
+  const saleIds = new Set(sales.map((sale) => sale.id));
   const entries = [
     ...sales.map((sale) => ({ ...sale, kind: "Venta", dateValue: sale.date })),
-    ...cash.movements.map((movement) => ({
-      ...movement,
-      kind: movement.kind || movement.type,
-      dateValue: movement.date,
-    })),
+    ...(cash.movements || [])
+      .filter(
+        (movement) =>
+          !(movement.type === "Ingreso" && saleIds.has(movement.id)),
+      )
+      .map((movement) => ({
+        ...movement,
+        kind: movement.kind || movement.type,
+        dateValue: movement.date,
+      })),
   ]
     .filter((entry) => matchesDate(entry.dateValue))
     .filter((entry) => matchesFilter(entry, filter))
-    .filter((entry) =>
-      `${entry.id} ${entry.customer || ""} ${entry.carnet || ""} ${entry.concept || ""} ${entry.family || ""} ${entry.payer || ""}`
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-    )
+    .filter((entry) => {
+      const itemDetails = (entry.items || [])
+        .map((item) => {
+          const product = products.find((candidate) => candidate.id === item.id);
+          return `${item.id || ""} ${item.name || product?.name || ""} ${item.quantity || ""}`;
+        })
+        .join(" ");
+      const searchableText = [
+        entry.id,
+        entry.kind,
+        entry.status,
+        entry.payment,
+        entry.customer,
+        entry.carnet,
+        entry.concept,
+        entry.family,
+        entry.payer,
+        itemDetails,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return searchableText.includes(query.trim().toLowerCase());
+    })
     .sort((a, b) => new Date(b.dateValue) - new Date(a.dateValue));
   const filteredSales = sales.filter(
     (sale) => sale.status !== "Anulada" && matchesDate(sale.date),
@@ -4757,35 +4800,105 @@ function HistoryView({
       const share = sale.total ? itemValue / sale.total : 0;
       const cash = sale.cashAmount * share;
       const qr = sale.qrAmount * share;
-      const current = result[group] || { total: 0, cash: 0, qr: 0 };
+      const current = result[group] || { total: 0, cash: 0, qr: 0, quantity: 0 };
       result[group] = {
         total: current.total + itemValue,
         cash: current.cash + cash,
         qr: current.qr + qr,
+        quantity: current.quantity + Number(item.quantity || 0),
       };
     });
     return result;
   }, {});
+  const exportEntries = () =>
+    downloadCsv(
+      "informe-contable.csv",
+      [
+        "fecha",
+        "tipo",
+        "comprobante",
+        "estado",
+        "cliente",
+        "pagador",
+        "carnet",
+        "concepto",
+        "productos_y_cantidades",
+        "unidades",
+        "monto",
+        "forma_de_pago",
+        "efectivo",
+        "QR",
+        "fecha_anulacion",
+      ],
+      entries.map((entry) => {
+        const items = entry.items || [];
+        return [
+          entry.dateValue,
+          entry.kind,
+          entry.id,
+          entry.status || "Vigente",
+          entry.customer || "",
+          entry.payer || "",
+          entry.carnet || "",
+          entry.concept || "",
+          items
+            .map((item) => {
+              const product = products.find(
+                (candidate) => candidate.id === item.id,
+              );
+              return `${item.name || product?.name || item.id} x ${Number(item.quantity || 0)}`;
+            })
+            .join("; "),
+          items.reduce(
+            (total, item) => total + Number(item.quantity || 0),
+            0,
+          ),
+          entry.amount ?? entry.total ?? 0,
+          entry.payment || "",
+          entry.cashAmount || 0,
+          entry.qrAmount || 0,
+          entry.voidedAt || "",
+        ];
+      }),
+    );
   return (
     <section className="history-stack">
-      <div className="report-grid">
-        {reportSections.map((group) => {
-          const summary = groups[group] || { total: 0, cash: 0, qr: 0 };
-          return (
-            <div className="report-card" key={group}>
-              <span>{group}</span>
-              <strong>{money(summary.total)}</strong>
-              <small>
-                Efectivo {money(summary.cash)} · QR {money(summary.qr)}
-              </small>
-            </div>
-          );
-        })}
-      </div>
+      {!embedded && (
+        <div className="report-grid">
+          {reportSections.map((group) => {
+            const summary = groups[group] || {
+              total: 0,
+              cash: 0,
+              qr: 0,
+              quantity: 0,
+            };
+            return (
+              <div className="report-card" key={group}>
+                <span>{group}</span>
+                <strong>{money(summary.total)}</strong>
+                <small>
+                  {summary.quantity} unidades · Efectivo {money(summary.cash)} · QR{" "}
+                  {money(summary.qr)}
+                </small>
+              </div>
+            );
+          })}
+        </div>
+      )}
       <section className="panel lower-panel">
         <PanelHeader
-          title="Historial general"
-          detail="Ventas, ingresos y egresos por recibo o cliente"
+          title={embedded ? "Consulta contable" : "Historial general"}
+          detail="Busca ventas, ingresos y egresos por comprobante, cliente, producto o concepto"
+          action={
+            <button
+              type="button"
+              className="secondary-button small"
+              onClick={exportEntries}
+            >
+              <Download size={15} />
+              Exportar CSV
+            </button>
+          }
         />
         <div className="history-tools">
           <div className="search-box">
@@ -4793,7 +4906,7 @@ function HistoryView({
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Recibo, cliente, carnet o concepto..."
+              placeholder="Recibo, cliente, producto, carnet o concepto..."
             />
           </div>
           <div className="date-filter-block">
@@ -4847,11 +4960,13 @@ function HistoryView({
             <option>Otro egreso</option>
             <option>Entrada de inventario</option>
             <option>Salida de inventario</option>
+            <option>Vigente</option>
+            <option>Anulado</option>
           </select>
         </div>
         <div className="history-summary">
           <small>
-            {entries.length} recibos emitidos
+            {entries.length} movimientos encontrados
             {(startDate || endDate) &&
               ` entre ${startDate || "inicio"} y ${endDate || "hoy"}`}
           </small>
@@ -4860,6 +4975,14 @@ function HistoryView({
           {entries.length ? (
             entries.map((entry) => {
               const isOutgoing = ["Egreso", "Otro egreso"].includes(entry.kind);
+              const itemDetails = (entry.items || [])
+                .map((item) => {
+                  const product = products.find(
+                    (candidate) => candidate.id === item.id,
+                  );
+                  return `${item.name || product?.name || item.id} × ${Number(item.quantity || 0)}`;
+                })
+                .join(", ");
               return (
                 <div
                   className="history-row history-button"
@@ -4887,7 +5010,8 @@ function HistoryView({
                       {entry.kind} · {entry.id}
                     </strong>
                     <small>
-                      {entry.customer || entry.concept}{" "}
+                      {entry.customer || entry.concept}
+                      {itemDetails ? ` · ${itemDetails}` : ""}{" "}
                       {entry.family ? `· ${entry.family} ` : ""}
                       {entry.payer && entry.payer !== entry.customer
                         ? `· Pagó ${entry.payer} `
@@ -4899,10 +5023,13 @@ function HistoryView({
                         timeStyle: "short",
                       })}
                     </small>
+                    {entry.status === "Anulada" && (
+                      <span className="status borrowed-text">ANULADO</span>
+                    )}
                   </span>
                   <b className={isOutgoing ? "" : "positive"}>
                     {isOutgoing ? "-" : "+"}
-                    {money(entry.amount || entry.total)}
+                    {money(entry.amount ?? entry.total ?? 0)}
                   </b>
                   <button
                     type="button"
